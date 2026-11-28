@@ -106,9 +106,9 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 #endif
 
         constexpr auto applicationInfo = ::vk::ApplicationInfo()
-            .setPApplicationName("GFXFramework Application")
+            .setPApplicationName("Koral Application")
             .setApplicationVersion(VK_MAKE_VERSION(1, 0, 0))
-            .setPEngineName("GFXFramework")
+            .setPEngineName("Koral")
             .setEngineVersion(VK_MAKE_VERSION(1, 0, 0))
             // 1.3, not 1.4. Nothing here needs 1.4 any more — the only 1.4 features ever requested
             // (indexTypeUint8, maintenance9) were unused and have been dropped from device

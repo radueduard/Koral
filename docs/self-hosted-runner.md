@@ -27,7 +27,7 @@ whatever artifacts exist, so a tag pushed today produces a Linux-only release.
 
 Yes, for this repo. The standard warning about self-hosted runners is that a pull request from a
 **fork** can execute arbitrary code on your machine. That does not apply here on two counts:
-`GFX_RELOADED` is private, so there are no outside forks; and this workflow triggers only on
+`Koral` is private, so there are no outside forks; and this workflow triggers only on
 `push: tags` and `workflow_dispatch`, never on `pull_request`. The only thing that can run on the
 runner is a tag *you* push or a run *you* start.
 
@@ -52,7 +52,7 @@ not the package. It is a one-time fix, not a per-run cost.
 The registration token is short-lived and has to come from the web UI:
 
 **Settings → Actions → Runners → New self-hosted runner → Linux / x64**
-(<https://github.com/radueduard/GFX_RELOADED/settings/actions/runners/new>)
+(<https://github.com/radueduard/Koral/settings/actions/runners/new>)
 
 Copy the token it shows you, then:
 
@@ -68,7 +68,7 @@ tar xzf runner.tar.gz && rm runner.tar.gz
 
 # --labels must include gfx-linux: that is what the workflow's `runs-on` selects.
 ./config.sh \
-  --url https://github.com/radueduard/GFX_RELOADED \
+  --url https://github.com/radueduard/Koral \
   --token <PASTE_TOKEN_HERE> \
   --labels gfx-linux \
   --name cachyos-desktop \
@@ -89,8 +89,8 @@ up.
 ## It does not touch your working tree
 
 Worth being explicit, because `actions/checkout` runs `git clean -ffdx` and that sounds alarming.
-The runner makes its **own clone**, under `~/actions-runner/_work/GFX_RELOADED/GFX_RELOADED`. It
-never looks at `/mnt/w/CLionProjects/GFX`. The clean wipes that workspace's build artifacts, not
+The runner makes its **own clone**, under `~/actions-runner/_work/Koral/Koral`. It
+never looks at `/mnt/w/CLionProjects/Koral`. The clean wipes that workspace's build artifacts, not
 yours.
 
 The one thing shared with your normal development is the vcpkg binary cache in `~/.cache/vcpkg` —

@@ -1,18 +1,18 @@
-# gfx error reference
+# Koral error reference
 
-Every fallible gfx API call reports failure as a value, not an exception. Nothing you can do to a
+Every fallible Koral API call reports failure as a value, not an exception. Nothing you can do to a
 resource will throw.
 
 ## Builders: a failure is a resource, not an absence
 
-`Build()` returns a `gfx::Resource<T>` directly — there is nothing to unwrap:
+`Build()` returns a `kor::Resource<T>` directly — there is nothing to unwrap:
 
 ```cpp
 auto pipeline = GraphicsPipeline::Builder{}.SetVertexShader(vs).Build();
 ```
 
 That resource is one of three things: **valid**, **empty** (default-constructed), or **poisoned** —
-it exists, it has an identity, but it holds a `gfx::Error` instead of the object. Ask it with
+it exists, it has an identity, but it holds a `kor::Error` instead of the object. Ask it with
 `Valid()`, `Poisoned()` and `Failure()`.
 
 Poison spreads. Hand a poisoned resource to another builder and the resource it produces is poisoned
@@ -38,7 +38,7 @@ A failure caused by something you can fix at runtime — a shader that does not 
 permanent. The shader stays registered and watched even though it failed, so when you fix the source
 it recompiles, and every pipeline built from it is rebuilt behind it, in place, at the top of the
 next frame. References you handed out while everything was broken start working; they are not
-re-issued, because a `gfx::ResourceRef` tracks the resource rather than the object inside it.
+re-issued, because a `kor::ResourceRef` tracks the resource rather than the object inside it.
 
 Failures that *cannot* be fixed at runtime (a buffer or image that failed to allocate) are reported
 once, in full, and stay broken. They are still poisoned rather than fatal, so they propagate and are
@@ -48,24 +48,24 @@ reported the same way.
 
 A railway: methods keep returning `CommandBuffer&`, the first error is recorded, and later GPU ops
 become no-ops. Recording with a poisoned resource fails the recording — it never reaches the backend.
-Read `cb.Outcome()` (a `gfx::VoidResult`) or `cb.Errors()` after recording; `Submit()` returns a
-`gfx::VoidResult`.
+Read `cb.Outcome()` (a `kor::VoidResult`) or `cb.Errors()` after recording; `Submit()` returns a
+`kor::VoidResult`.
 
 ## Everything else
 
-`gfx::Result<T>` (`std::expected<T, gfx::Error>`) is still the return type of non-resource operations
+`kor::Result<T>` (`std::expected<T, kor::Error>`) is still the return type of non-resource operations
 — `Submit()`, buffer reads and writes — where the failure is an event rather than a thing.
 
-Each error carries a `gfx::ErrorCode`, a human `message`, the source location, and optionally a
+Each error carries a `kor::ErrorCode`, a human `message`, the source location, and optionally a
 `cause`. Backend (Vulkan) exceptions never cross the API boundary — they are converted to a
-`gfx::Error` (`eBackend`, with the original message preserved, unless a more specific code applies).
+`kor::Error` (`eBackend`, with the original message preserved, unless a more specific code applies).
 
-This table is kept in sync with `gfx::Describe()` in `src/core/error.cpp`.
+This table is kept in sync with `kor::Describe()` in `src/core/error.cpp`.
 
 | Code | Description | Typical cause / fix |
 |------|-------------|---------------------|
 | `eNone` | No error. | Success sentinel. |
-| `eUnknownApi` | The active graphics API is not recognised or supported. | Internal: an unhandled `gfx::API` value. |
+| `eUnknownApi` | The active graphics API is not recognised or supported. | Internal: an unhandled `kor::API` value. |
 | `eBackend` | A backend (Vulkan) operation failed. | Allocation/creation failed; see the message for the backend cause. |
 | `eInvalidArgument` | An argument passed to a builder or command was invalid. | Check the offending setter's value. |
 | `eUniformBufferTooLarge` | Uniform buffers may be at most 65536 bytes. | Reduce the size or use a storage buffer (`Usage::eStorage`). |

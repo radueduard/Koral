@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# GFX unit tests
+# Koral unit tests
 #
 # These are pure-logic, GPU-independent tests: they exercise the CPU-side
 # algorithms and value types of the framework (the allocator, flag bitsets,
@@ -47,7 +47,7 @@ target_link_libraries(koral_tests PRIVATE
         GTest::gtest
         GTest::gtest_main
         magic_enum::magic_enum
-        # Public GFX headers (mesh.h, buffer.h, context.h, log.h, ...) expose these
+        # Public Koral headers (mesh.h, buffer.h, context.h, log.h, ...) expose these
         # dependencies' headers directly, so consumers — including this test target —
         # need their include directories, exactly like Koral_Runtime does.
         spdlog::spdlog
@@ -74,14 +74,14 @@ gtest_discover_tests(koral_tests DISCOVERY_MODE PRE_TEST)
 # exercise GPU code paths. They need a GPU + display, so they live in a separate
 # binary and skip gracefully at runtime when a device cannot be created.
 # ---------------------------------------------------------------------------
-option(KORAL_BUILD_INTEGRATION_TESTS "Build the GFX GPU integration tests" ON)
+option(KORAL_BUILD_INTEGRATION_TESTS "Build the Koral GPU integration tests" ON)
 if(KORAL_BUILD_INTEGRATION_TESTS)
     add_subdirectory(integration)
 endif()
 
 # Windowed tests boot a real window + swap chain (needs a display). Separate opt-in
 # so headless CI can build the rest without pulling in the presentation stack.
-option(KORAL_BUILD_WINDOW_TESTS "Build the GFX windowed integration tests" ON)
+option(KORAL_BUILD_WINDOW_TESTS "Build the Koral windowed integration tests" ON)
 if(KORAL_BUILD_WINDOW_TESTS)
     add_subdirectory(window)
 endif()

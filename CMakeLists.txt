@@ -449,7 +449,7 @@ target_include_directories(Koral_Runtime PRIVATE
 
 target_link_libraries(Koral_Runtime PRIVATE ${PROJECT_NAME})
 
-# Koral_Runtime includes public headers from GFX that expose these deps directly
+# Koral_Runtime includes public headers from Koral that expose these deps directly
 target_link_libraries(Koral_Runtime PRIVATE
         spdlog::spdlog
         Vulkan::Vulkan
@@ -1217,9 +1217,9 @@ if(KORAL_BUILD_KOTLIN)
 endif()
 
 # ---------------------------------------------------------------------------
-# Unit tests (gtest). Enable with -DGFX_BUILD_TESTS=ON (default ON).
+# Unit tests (gtest). Enable with -DKORAL_BUILD_TESTS=ON (default ON).
 # ---------------------------------------------------------------------------
-option(KORAL_BUILD_TESTS "Build the GFX unit test suite" ON)
+option(KORAL_BUILD_TESTS "Build the Koral unit test suite" ON)
 if(KORAL_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

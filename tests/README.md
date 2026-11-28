@@ -1,4 +1,4 @@
-# GFX unit tests
+# Koral unit tests
 
 GoogleTest-based unit tests for the framework's **CPU-side, GPU-independent**
 logic. They run without a Vulkan device, window or swap chain, so they are safe
@@ -18,7 +18,7 @@ for CI and fast (<1s).
 
 ## Running
 
-Tests build by default. Disable with `-DGFX_BUILD_TESTS=OFF`.
+Tests build by default. Disable with `-DKORAL_BUILD_TESTS=OFF`.
 
 ```sh
 cmake --build cmake-build-debug --target koral_tests
@@ -44,7 +44,7 @@ no GPU.
   `ComputePipeline`, binds a storage buffer, dispatches, and verifies every
   element was doubled on the GPU.
 
-Enable/disable with `-DGFX_BUILD_INTEGRATION_TESTS=ON|OFF` (default ON). These
+Enable/disable with `-DKORAL_BUILD_INTEGRATION_TESTS=ON|OFF` (default ON). These
 require a desktop session with a Vulkan-capable GPU; in a headless/CI shell they
 skip. Good next target: image upload/readback (sampled + storage images).
 
