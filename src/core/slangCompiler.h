@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <map>
 #include <set>
 #include <vector>
@@ -67,5 +68,9 @@ namespace kor
         static SlangCompileResult Compile(const std::string& module,
                                           const std::string& entry,
                                           const std::vector<std::filesystem::path>& searchPaths);
+
+        // The file a module's name says, below a search root and without its ".slang": a dot is a folder, as
+        // `import physics.bodies;` has it — physics.bodies is physics/bodies. A name with a slash is a path already.
+        static std::string ModuleFile(std::string_view module);
     };
 }

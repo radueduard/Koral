@@ -11,6 +11,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <string_view>
 
 using kor::Shader;
@@ -130,6 +131,46 @@ TEST_F(GpuTest, ASlangModuleIsTheOneItsRootsFindNow) {
     const auto again = build();
     ASSERT_TRUE(again.Valid());
     EXPECT_EQ(again.Get(), a.Get()) << "the first's, as it was built";
+    std::filesystem::remove_all(base);
+}
+
+// A module in a folder is named as Slang's import names it, a dot for each folder — kits.kernel is kits/kernel.slang —
+// with no SetLang: the dot is not an extension. Its imports in the folder are found, it is the file its roots find,
+// and the shader cache on disk keeps it (a file of the cache's own folder, kits.kernel-<hash>.kslc). The slash spells
+// the same module.
+TEST_F(GpuTest, ASlangModuleInAFolderIsNamedByItsDots) {
+    const auto base = std::filesystem::temp_directory_path() / "koral-module-folders";
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base / "kits");
+    std::ofstream(base / "kits" / "maths.slang") << "float twice(float x) { return 2.0 * x; }\n";
+    std::ofstream(base / "kits" / "kernel.slang") << "import kits.maths;\nRWStructuredBuffer<float> folderBuffer;\n"
+        "[shader(\"compute\")]\n[numthreads(1, 1, 1)]\nvoid computeMain() { folderBuffer[0] = twice(1.0); }\n";
+    const auto cache = base / "cache";
+    const char* before = std::getenv("KORAL_SHADER_CACHE");
+    const std::string kept = before ? before : "";
+    setenv("KORAL_SHADER_CACHE", cache.c_str(), 1);
+    Shader::AddSearchPath(base, true);
+
+    const auto dotted = Shader::Builder{}.SetEntryPoint("kits.kernel", "computeMain").GetOrBuild();
+    ASSERT_TRUE(dotted.Valid()) << dotted.Failure()->History();
+    EXPECT_EQ(dotted->Language(), Shader::Lang::eSlang);
+    EXPECT_EQ(dotted->ShaderStage(), Shader::Stage::eCompute);
+    EXPECT_TRUE(std::filesystem::equivalent(dotted->SourcePath(), base / "kits" / "kernel.slang")) << dotted->SourcePath();
+    bool importsMaths = false;
+    for (const auto& dependency : dotted->Dependencies())
+        if (std::error_code ignored; std::filesystem::equivalent(dependency, base / "kits" / "maths.slang", ignored)) importsMaths = true;
+    EXPECT_TRUE(importsMaths) << "kits.maths, imported, is what it depends on";
+
+    bool cached = false;
+    for (const auto& entry : std::filesystem::directory_iterator(cache))
+        if (entry.path().filename().string().starts_with("kits.kernel-")) cached = true;
+    EXPECT_TRUE(cached) << "the cache on disk keeps a module of a folder";
+
+    const auto slashed = Shader::Builder{}.SetEntryPoint("kits/kernel", "computeMain").Build();
+    ASSERT_TRUE(slashed.Valid()) << slashed.Failure()->History();
+    EXPECT_TRUE(std::filesystem::equivalent(slashed->SourcePath(), base / "kits" / "kernel.slang"));
+
+    if (before) setenv("KORAL_SHADER_CACHE", kept.c_str(), 1); else unsetenv("KORAL_SHADER_CACHE");
     std::filesystem::remove_all(base);
 }
 

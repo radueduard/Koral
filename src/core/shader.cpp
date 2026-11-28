@@ -98,8 +98,14 @@ namespace kor {
 
         // A module and an entry point are Slang's way of naming a shader: a module named without a
         // file extension is a Slang module, whatever the language would otherwise be guessed as.
-        if (!b.langExplicit && !b.path.empty())
-            b.lang = !b.module.empty() && !b.path.has_extension() ? Lang::eSlang : langFromFilename(b.path);
+        // A module's name may have dots — physics.bodies, the module of physics/bodies.slang — which are not a file's
+        // extension: only one a shader's file has (.slang, .spv, .glsl, .hlsl, or a stage's tag) says another language.
+        if (!b.langExplicit && !b.path.empty()) {
+            const auto extension = b.path.extension().string();
+            const bool namesAFile = extension == ".slang" || extension == ".spv" || extension == ".glsl" || extension == ".hlsl" ||
+                                    stageFromFilename(b.path).has_value();
+            b.lang = !b.module.empty() && (!b.path.has_extension() || !namesAFile) ? Lang::eSlang : langFromFilename(b.path);
+        }
 
         // A Slang module is resolved by name, so it keeps the bare stem; every other language
         // needs a real file, resolved against the shader search roots.
@@ -126,12 +132,15 @@ namespace kor {
         // opened one after the other may each have a `sky` module, and a shader of the first's must not stand in for
         // the second's. Found nowhere, it keeps its name (the compile says what is missing).
         std::string source = b.lang == Lang::eSlang ? b.module : b.path.string();
-        if (b.lang == Lang::eSlang && !b.module.empty())
+        // A module in a folder is the file its dots say: physics.bodies is physics/bodies.slang.
+        if (b.lang == Lang::eSlang && !b.module.empty()) {
+            const auto file = SlangCompiler::ModuleFile(b.module) + ".slang";
             for (const auto& root : SearchPaths())
-                if (std::error_code ignored; std::filesystem::is_regular_file(root / (b.module + ".slang"), ignored)) {
-                    source = (root / (b.module + ".slang")).lexically_normal().generic_string();
+                if (std::error_code ignored; std::filesystem::is_regular_file(root / file, ignored)) {
+                    source = (root / file).lexically_normal().generic_string();
                     break;
                 }
+        }
         // GLSL's entry is always "main", so it adds nothing to the key; Slang's distinguishes the
         // several shaders that share one module.
         return b.lang == Lang::eSlang ? std::format("{}:{}", source, b.entry) : source;

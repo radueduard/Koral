@@ -53,7 +53,7 @@ namespace kor
             return session;
         }
 
-        Shader::Stage toGfxStage(const SlangStage stage)
+        Shader::Stage toKoralStage(const SlangStage stage)
         {
             switch (stage) {
             case SLANG_STAGE_VERTEX:        return Shader::Stage::eVertex;
@@ -368,8 +368,7 @@ namespace kor
         /** Whether a file of the module's name is found before the one it was compiled from: then it would be that one. */
         bool shadowed(const std::string& module, const std::filesystem::path& resolved, const std::vector<std::filesystem::path>& searchPaths)
         {
-            std::string file = module;
-            std::ranges::replace(file, '.', '/');
+            const std::string file = SlangCompiler::ModuleFile(module);
             std::error_code ec;
             for (const auto& path : searchPaths) {
                 for (const std::string& name : { file, [&] { std::string dashed = file; std::ranges::replace(dashed, '_', '-'); return dashed; }() }) {
@@ -382,6 +381,13 @@ namespace kor
         }
     }
 
+    std::string SlangCompiler::ModuleFile(const std::string_view module)
+    {
+        std::string file(module);
+        std::ranges::replace(file, '.', '/');
+        return file;
+    }
+
     namespace { SlangCompileResult compileNow(const std::string& module, const std::string& entry, const std::vector<std::filesystem::path>& searchPaths); }
 
     SlangCompileResult SlangCompiler::Compile(const std::string& module,
@@ -392,7 +398,11 @@ namespace kor
         if (directory.empty()) return compileNow(module, entry, searchPaths);
         std::string what = std::format("{}\n{}\n{}", globalSession()->getBuildTagString(), module, entry);
         for (const auto& path : searchPaths) what += "\n" + path.lexically_normal().string();
-        const auto file = directory / std::format("{}-{:016x}.kslc", module, fnv(what));
+        // Named by the module, a folder's dot for its slash: a file of the cache's own folder, whatever folder the module is in.
+        std::string name = module;
+        std::ranges::replace(name, '/', '.');
+        std::ranges::replace(name, '\\', '.');
+        const auto file = directory / std::format("{}-{:016x}.kslc", name, fnv(what));
         {
             std::ifstream in(file, std::ios::binary);
             if (in) {
@@ -452,7 +462,10 @@ namespace kor
         }
 
         ComPtr<slang::IBlob> diagnostics;
-        slang::IModule* slangModule = session->loadModule(module.c_str(), diagnostics.writeRef());
+        // By its file below the roots: Slang's loadModule takes `physics.bodies` for a file of that name, where its
+        // `import physics.bodies;` finds physics/bodies.slang.
+        const std::string file = SlangCompiler::ModuleFile(module);
+        slang::IModule* slangModule = session->loadModule(file.c_str(), diagnostics.writeRef());
         if (!slangModule) fail("Failed to load Slang module '" + module + "'", diagnostics);
 
         ComPtr<slang::IEntryPoint> entryPoint;
@@ -485,7 +498,7 @@ namespace kor
         // Stage from reflection of the linked entry point.
         if (slang::ProgramLayout* layout = linked->getLayout(0, diagnostics.writeRef())) {
             if (slang::EntryPointReflection* ep = layout->getEntryPointByIndex(0)) {
-                result.stage = toGfxStage(ep->getStage());
+                result.stage = toKoralStage(ep->getStage());
             } else {
                 throw BackendException(Error{ .code = ErrorCode::eShaderCompileFailed,
                     .message = "Could not reflect the Slang entry point '" + entry + "'." });
