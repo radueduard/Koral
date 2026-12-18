@@ -47,6 +47,9 @@ public sealed unsafe class Ui : IDisposable
         }
     }
 
+    /// <summary>The C interface's handle for it, a <c>KuiUi*</c>: what a library that shows interfaces of others' is given. It is this Ui's, for as long as it is not disposed.</summary>
+    public IntPtr Handle => Native;
+
     public Ui SetRoot(Widget? root)
     {
         var handle = root?.NewHandle() ?? IntPtr.Zero;

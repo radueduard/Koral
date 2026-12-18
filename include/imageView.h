@@ -41,8 +41,9 @@ namespace kor
         /**
          * @brief How the shader or attachment sees the image.
          *
-         * Must be compatible with the image itself: a cube view needs six array layers, an array
-         * view needs the image to have layers at all.
+         * Must be compatible with the image itself: a cube view needs six array layers — any six
+         * of a square image of one sample that has six or more — an array of cubes a multiple of six, and an
+         * array view needs the image to have layers at all.
          */
         enum class Type : std::uint8_t {
             e1D,        ///< A single row.

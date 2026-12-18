@@ -44,11 +44,19 @@ namespace kor::vk
         return (properties.optimalTilingFeatures & required) == required;
     }
 
+    // Six square layers are a cube, and any six of more — a cube for each of several lights — are one too: an image that
+    // could be viewed as one is made so that it can be, as a cube or an array of them. Vulkan allows it of 2D images alone,
+    // square, of one sample.
+    static ::vk::ImageCreateFlags CubeFlags(const kor::Image::Type type, const kor::UVec3& extent, const kor::u32 layers, const kor::SampleCount samples)
+    {
+        const bool cube = type == kor::Image::Type::e2D && layers >= 6 && extent.x == extent.y && samples == kor::SampleCount::e1;
+        return cube ? ::vk::ImageCreateFlagBits::eCubeCompatible : ::vk::ImageCreateFlags();
+    }
+
     Image::Image(const Builder &builder) : kor::Image(builder), _vkFormat(getVkFormat(_format)) {
         auto imageCreateFlags = ::vk::ImageCreateFlags();
         // if (_type == Type::e3D) imageCreateFlags |= ::vk::ImageCreateFlagBits::e2DArrayCompatibleKHR;
-        if (_arrayLayers == 6 && _type == Type::e2D) imageCreateFlags |= ::vk::ImageCreateFlagBits::eCubeCompatible;
-
+        imageCreateFlags |= CubeFlags(_type, _extent, _arrayLayers, _sampleCount);
 
         const auto type = getVkImageType(this->_type);
         const auto format = _vkFormat;
@@ -252,7 +260,7 @@ namespace kor::vk
             .setUsage(getVkUsage(_usage))
             .setSharingMode(::vk::SharingMode::eExclusive)
             .setInitialLayout(::vk::ImageLayout::eUndefined)
-            .setFlags(_arrayLayers == 6 ? ::vk::ImageCreateFlagBits::eCubeCompatible : ::vk::ImageCreateFlags());
+            .setFlags(CubeFlags(_type, extent, _arrayLayers, _sampleCount));
         const auto resizeFamilies = _sharedAcrossQueues ? Context::Device().sharedFamilies() : std::vector<kor::u32>{};
         if (!resizeFamilies.empty()) {
             imageCreateInfo.setSharingMode(::vk::SharingMode::eConcurrent).setQueueFamilyIndices(resizeFamilies);

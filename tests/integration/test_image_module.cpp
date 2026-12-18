@@ -459,6 +459,21 @@ TEST_F(GpuTest, CubemapCanBeViewedAsACube) {
     source.remove();
 }
 
+// A cube for each of several things is one image: any six of its layers are a cube, and all of them an array of cubes.
+TEST_F(GpuTest, AnySixLayersOfASquareImageAreACube) {
+    auto image = kor::Image::Builder()
+        .SetFormat(Image::Format::eRGBA8_UNORM).SetExtent({ 16, 16, 1 }).SetArrayLayers(18)
+        .SetUsage(Image::Usage::eSampled | Image::Usage::eTransferDst)
+        .Build();
+    ASSERT_TRUE(static_cast<bool>(image)) << (image.Failure() ? image.Failure()->message : "");
+    for (const std::uint32_t first : { 0u, 6u, 12u }) {
+        auto cube = kor::ImageView::Builder(image).SetViewType(kor::ImageView::Type::eCube).SetBaseArrayLayer(first).SetArrayLayerCount(kFaceCount).Build();
+        EXPECT_TRUE(static_cast<bool>(cube)) << first << ": " << (cube.Failure() ? cube.Failure()->message : "");
+    }
+    auto cubes = kor::ImageView::Builder(image).SetViewType(kor::ImageView::Type::eCubeArray).SetArrayLayerCount(18).Build();
+    EXPECT_TRUE(static_cast<bool>(cubes)) << (cubes.Failure() ? cubes.Failure()->message : "");
+}
+
 
 // ---- block-compressed images -------------------------------------------------------------------
 
