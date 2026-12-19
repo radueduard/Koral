@@ -40,6 +40,27 @@
 
 namespace kor::vk
 {
+    namespace {
+        /**
+         * The rectangle of a level of an image a blit or a resolve names, made whole: an extent not given on an axis (-1)
+         * is the rest of the level from the offset. What is wrong with it, when it is not within the image — the device
+         * reads and writes past the image otherwise, and may be lost for it.
+         */
+        std::optional<std::string> FitRegion(const char* which, const kor::Image& image, const kor::u32 mip, const kor::u32 baseLayer, const kor::u32 layers,
+                                             const kor::IVec3& offset, kor::IVec3& extent)
+        {
+            if (mip >= image.MipLevels()) return std::format("The {} has {} mip levels, and level {} was asked of it.", which, image.MipLevels(), mip);
+            if (layers == 0 || baseLayer + static_cast<kor::u64>(layers) > image.ArrayLayers())
+                return std::format("The {} has {} layers, and {} from layer {} were asked of it.", which, image.ArrayLayers(), layers, baseLayer);
+            for (int axis = 0; axis < 3; ++axis) {
+                const int size = static_cast<int>(std::max(1u, image.Extent()[axis] >> mip));
+                if (extent[axis] == -1) extent[axis] = size - offset[axis];
+                if (offset[axis] < 0 || extent[axis] < 1 || static_cast<kor::i64>(offset[axis]) + extent[axis] > size)
+                    return std::format("The {} is {} along {}, and {} from {} were asked of it.", which, size, "xyz"[axis], extent[axis], offset[axis]);
+            }
+            return std::nullopt;
+        }
+    }
     class ComputePipeline;
 
     kor::Flags<CommandBuffer::Usage> getCommandBufferUsage(const kor::vk::Queue& queue)
@@ -603,10 +624,16 @@ namespace kor::vk
 
         std::vector<::vk::BufferMemoryBarrier> vkBufferBarriers;
         std::vector<::vk::ImageMemoryBarrier> vkImageBarriers;
+        // Several may be for one buffer, each for a way it is used next. The barriers of one command are in no order
+        // among themselves, so each waits for what was done before all of them, and after them it is ready for every one.
+        std::vector<std::pair<const kor::vk::Buffer*, ::vk::AccessFlags>> before;
         for (const auto& barrier : bufferBarriers) {
             const auto& vkBuffer = dynamic_cast<const kor::vk::Buffer&>(*barrier.TargetBuffer());
+            auto found = std::ranges::find(before, &vkBuffer, &std::pair<const kor::vk::Buffer*, ::vk::AccessFlags>::first);
+            const bool another = found != before.end();
+            if (!another) found = before.emplace(before.end(), &vkBuffer, vkBuffer.getAccessMask());
             vkBufferBarriers.push_back(::vk::BufferMemoryBarrier()
-                .setSrcAccessMask(vkBuffer.getAccessMask())
+                .setSrcAccessMask(found->second)
                 .setDstAccessMask(getVkAccessFlags(barrier.DstAccess()))
                 .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                 .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
@@ -616,7 +643,8 @@ namespace kor::vk
 
             dstStageMask |= getVkPipelineStageFlags(barrier.DstAccess());
 
-            vkBuffer.setAccessMask(getVkAccessFlags(barrier.DstAccess()));
+            const auto ready = getVkAccessFlags(barrier.DstAccess());
+            vkBuffer.setAccessMask(another ? vkBuffer.getAccessMask() | ready : ready);
         }
         for (const auto& barrier : imageBarriers) {
             const auto& vkImage = dynamic_cast<const kor::vk::Image&>(*barrier.TargetImage());
@@ -840,6 +868,18 @@ namespace kor::vk
     kor::CommandBuffer& CommandBuffer::DoBlitToScreen(ResourceRef<const kor::Image> srcImage, kor::Blit blitInfo) {
         ResourceRef<const kor::Image> dstImage = dynamic_cast<const kor::vk::Surface&>(
             kor::detail::CurrentWindow("BlitToScreen").RenderSurface()).swapChain().image();
+        if (auto wrong = FitRegion("source image", *srcImage, blitInfo.srcMipLevel, blitInfo.srcBaseArrayLayer, blitInfo.layerCount, blitInfo.srcOffset, blitInfo.srcExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
+        // A window may be made smaller than what is shown in it: what is past its edge is left out, at the scale it had.
+        for (int axis = 0; axis < 3; ++axis) {
+            const int room = static_cast<int>(dstImage->Extent()[axis]) - blitInfo.dstOffset[axis];
+            if (blitInfo.dstOffset[axis] >= 0 && room <= 0) return *this;
+            if (blitInfo.dstExtent[axis] <= room || blitInfo.dstExtent[axis] <= 0) continue;
+            blitInfo.srcExtent[axis] = std::max(1, static_cast<int>(static_cast<kor::i64>(blitInfo.srcExtent[axis]) * room / blitInfo.dstExtent[axis]));
+            blitInfo.dstExtent[axis] = room;
+        }
+        if (auto wrong = FitRegion("destination image", *dstImage, blitInfo.dstMipLevel, blitInfo.dstBaseArrayLayer, blitInfo.layerCount, blitInfo.dstOffset, blitInfo.dstExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
         Barrier({}, {
             {
                 srcImage,
@@ -858,10 +898,6 @@ namespace kor::vk
             }
         });
 
-        if (blitInfo.srcExtent == kor::IVec3(-1))
-            blitInfo.srcExtent = kor::IVec3(srcImage->Extent());
-        if (blitInfo.dstExtent == kor::IVec3(-1))
-            blitInfo.dstExtent = kor::IVec3(dstImage->Extent());
 
         const auto& vkSrcImage = dynamic_cast<const Image&>(*srcImage);
         const auto& vkDstImage = dynamic_cast<const Image&>(*dstImage);
@@ -900,10 +936,10 @@ namespace kor::vk
 
     kor::CommandBuffer& CommandBuffer::DoBlit(kor::ResourceRef<const kor::Image> srcImage, kor::ResourceRef<const kor::Image> dstImage, kor::Blit blitInfo)
     {
-        if (blitInfo.srcExtent == kor::IVec3(-1))
-            blitInfo.srcExtent = kor::IVec3(srcImage->Extent());
-        if (blitInfo.dstExtent == kor::IVec3(-1))
-            blitInfo.dstExtent = kor::IVec3(dstImage->Extent());
+        if (auto wrong = FitRegion("source image", *srcImage, blitInfo.srcMipLevel, blitInfo.srcBaseArrayLayer, blitInfo.layerCount, blitInfo.srcOffset, blitInfo.srcExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
+        if (auto wrong = FitRegion("destination image", *dstImage, blitInfo.dstMipLevel, blitInfo.dstBaseArrayLayer, blitInfo.layerCount, blitInfo.dstOffset, blitInfo.dstExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
 
         // Both operands are declared as uses by the core wrapper; the resolver
         // emits their transitions ahead of this record.
@@ -980,10 +1016,10 @@ namespace kor::vk
         const auto& vkSrcImage = dynamic_cast<const Image&>(*srcImage);
         const auto& vkDstImage =  dynamic_cast<const Image&>(*_resolveHelperImage);
 
-        if (resolveInfo.srcExtent == kor::IVec3(-1))
-            resolveInfo.srcExtent = kor::IVec3(vkSrcImage.Extent());
-        if (resolveInfo.dstExtent == kor::IVec3(-1))
-            resolveInfo.dstExtent = kor::IVec3(vkDstImage.Extent());
+        if (auto wrong = FitRegion("source image", vkSrcImage, resolveInfo.srcMipLevel, resolveInfo.srcBaseArrayLayer, resolveInfo.layerCount, resolveInfo.srcOffset, resolveInfo.srcExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
+        if (auto wrong = FitRegion("destination image", vkDstImage, resolveInfo.dstMipLevel, resolveInfo.dstBaseArrayLayer, resolveInfo.layerCount, resolveInfo.dstOffset, resolveInfo.dstExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
 
         Barrier({}, {
             {
@@ -1036,10 +1072,10 @@ namespace kor::vk
         const auto& vkSrcImage = dynamic_cast<const Image&>(*srcImage);
         const auto& vkDstImage =dynamic_cast<const Image&>(*dstImage);
 
-        if (resolveInfo.srcExtent == kor::IVec3(-1))
-            resolveInfo.srcExtent = kor::IVec3(vkSrcImage.Extent());
-        if (resolveInfo.dstExtent == kor::IVec3(-1))
-            resolveInfo.dstExtent = kor::IVec3(vkDstImage.Extent());
+        if (auto wrong = FitRegion("source image", vkSrcImage, resolveInfo.srcMipLevel, resolveInfo.srcBaseArrayLayer, resolveInfo.layerCount, resolveInfo.srcOffset, resolveInfo.srcExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
+        if (auto wrong = FitRegion("destination image", vkDstImage, resolveInfo.dstMipLevel, resolveInfo.dstBaseArrayLayer, resolveInfo.layerCount, resolveInfo.dstOffset, resolveInfo.dstExtent))
+            return RecordError(ErrorCode::eInvalidArgument, std::move(*wrong));
 
         Barrier({}, {
             {

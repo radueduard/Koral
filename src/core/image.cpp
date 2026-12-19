@@ -67,6 +67,11 @@ namespace kor
                                                      "eColorAttachment, eDepthStencilAttachment, eTransferSrc, eTransferDst).");
         if (extent.x == 0 || extent.y == 0 || extent.z == 0)
             return Fail(ErrorCode::eInvalidArgument, "An image is at least 1 each way, and this one is {} x {} x {}.", extent.x, extent.y, extent.z);
+        if ((type != Type::e3D && extent.z != 1) || (type == Type::e1D && extent.y != 1))
+            return Fail(ErrorCode::eInvalidArgument, "{} and this one is {} x {} x {}.",
+                        type == Type::e1D ? "A row (e1D) is 1 high and 1 deep," : "A picture (e2D) is 1 deep — a volume is e3D —", extent.x, extent.y, extent.z);
+        if (arrayLayers == 0)
+            return Fail(ErrorCode::eInvalidArgument, "An image has at least one layer, and this one has 0.");
 
         // Construct and (optionally) upload inside Guard(): any backend exception becomes a
         // kor::Error, and a staging-buffer failure is re-thrown with its own cause attached.

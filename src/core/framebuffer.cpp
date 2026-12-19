@@ -166,6 +166,19 @@ namespace kor {
             if (stencilAttachment->resolve.Alive()) Adopt(stencilAttachment->resolve, "stencil resolve attachment");
         }
 
+        // Rendered into, a view is one mip level: the device takes another as it will, and may be lost for it.
+        const auto oneLevel = [&](const Attachment& attachment, const char* what) {
+            if (attachment.view.Alive() && attachment.view->MipLevelCount() != 1)
+                AddError(ErrorCode::eInvalidArgument, std::format("A {} is a view of one mip level, and '{}' is of {}: make a view with a mip level count of 1.",
+                                                                  what, attachment.name, attachment.view->MipLevelCount()));
+            if (attachment.view.Alive() && attachment.view->ViewType() == ImageView::Type::e3D)
+                AddError(ErrorCode::eInvalidArgument, std::format("A {} is a picture, and '{}' is a view of a whole volume: draw into one of its slices.", what, attachment.name));
+        };
+        for (const auto& attachment : colorAttachments) oneLevel(attachment, "colour attachment");
+        if (depthAttachment) oneLevel(*depthAttachment, "depth attachment");
+        if (stencilAttachment && !(depthAttachment && stencilAttachment->view.Alive() && depthAttachment->view.Alive() && stencilAttachment->view.Get() == depthAttachment->view.Get()))
+            oneLevel(*stencilAttachment, "stencil attachment");
+
         if (auto v = Validate(); !v) return std::unexpected(v.error());
 
         const auto api = Context::ActiveAPI();

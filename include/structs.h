@@ -643,9 +643,9 @@ namespace kor
     class KORAL_API Blit {
     public:
         kor::IVec3 srcOffset = { 0, 0, 0 };     ///< Texel coordinate the source rectangle starts at.
-        kor::IVec3 srcExtent = { -1, -1, -1 };  ///< Size of the source rectangle in texels. The default (-1) means the source image's full extent.
+        kor::IVec3 srcExtent = { -1, -1, -1 };  ///< Size of the source rectangle in texels. -1 on an axis, the default, is the rest of the source's mip level from @ref srcOffset.
         kor::IVec3 dstOffset = { 0, 0, 0 };     ///< Texel coordinate the destination rectangle starts at.
-        kor::IVec3 dstExtent = { -1, -1, -1 };  ///< Size of the destination rectangle in texels. The default (-1) means the destination image's full extent. Differing from @ref srcExtent is what scales the image.
+        kor::IVec3 dstExtent = { -1, -1, -1 };  ///< Size of the destination rectangle in texels. -1 on an axis, the default, is the rest of the destination's mip level from @ref dstOffset. Differing from @ref srcExtent is what scales the image.
         kor::u32 srcBaseArrayLayer = 0;         ///< First array layer read from the source.
         kor::u32 dstBaseArrayLayer = 0;         ///< First array layer written on the destination.
         kor::u32 layerCount = 1;                ///< How many array layers to blit, starting from the two base layers above.
@@ -665,9 +665,9 @@ namespace kor
     class KORAL_API Resolve {
     public:
         kor::IVec3 srcOffset = { 0, 0, 0 };     ///< Texel coordinate the source rectangle starts at.
-        kor::IVec3 srcExtent = { -1, -1, -1 };  ///< Size of the source rectangle in texels. The default (-1) means the source image's full extent.
+        kor::IVec3 srcExtent = { -1, -1, -1 };  ///< Size of the source rectangle in texels. -1 on an axis, the default, is the rest of the source's mip level from @ref srcOffset.
         kor::IVec3 dstOffset = { 0, 0, 0 };     ///< Texel coordinate the destination rectangle starts at.
-        kor::IVec3 dstExtent = { -1, -1, -1 };  ///< Size of the destination rectangle in texels. The default (-1) means the destination image's full extent.
+        kor::IVec3 dstExtent = { -1, -1, -1 };  ///< Size of the destination rectangle in texels. -1 on an axis, the default, is the rest of the destination's mip level from @ref dstOffset.
         kor::u32 srcBaseArrayLayer = 0;         ///< First array layer read from the source.
         kor::u32 dstBaseArrayLayer = 0;         ///< First array layer written on the destination.
         kor::u32 layerCount = 1;                ///< How many array layers to resolve, starting from the two base layers above.

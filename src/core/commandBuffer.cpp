@@ -469,9 +469,8 @@ namespace kor
 
     void CommandBuffer::ResolveBarriers()
     {
-        // Current access per tracked subresource, seeded lazily from the state the resource
-        // carries between frames. Keyed by (resource, mip, layer) for images and by resource
-        // alone for buffers, which have no subresources.
+        // Current access per tracked subresource of an image, seeded lazily from the state the
+        // resource carries between frames. Buffers are kept apart (BufferState, below).
         struct Key {
             const void* resource;
             kor::u32 mip;
@@ -491,7 +490,6 @@ namespace kor
         // final state can be written back. Refs, not pointers: a resource destroyed during
         // recording must not be touched at the end of it.
         std::unordered_map<const void*, kor::ResourceRef<const Image>> trackedImages;
-        std::unordered_map<const void*, kor::ResourceRef<const Buffer>> trackedBuffers;
 
         // Barriers waiting to be emitted, and where they must land. Inside a render pass that
         // is not the current position: Vulkan forbids a layout transition between
@@ -523,6 +521,25 @@ namespace kor
         // put it before the writer it is supposed to wait on, which synchronises nothing.
         struct Established { std::size_t at; const char* command; std::source_location where; };
         std::unordered_map<Key, Established, KeyHash> establishedAt;
+
+        // What has been done to a buffer. It has no layout, so any number of kinds of read may be in
+        // force at once — its shaders' and the command processor's, of one buffer that a draw both
+        // reads and takes its arguments from — and each needs a barrier only the first time after a
+        // write. One command may also use a buffer several ways, a write among them: a dispatch that
+        // writes the buffer its own arguments are in. What follows must wait for the write, whichever
+        // use was listed last, so each use is weighed against how the buffer was before the command.
+        struct BufferState {
+            struct At {
+                std::optional<ResourceAccess> access;   // the last write, or the last read since it
+                std::uint64_t seen = 0;                 // a bit a kind of read that a barrier since the last write made it visible to
+                std::optional<Established> used, written;
+            };
+            kor::ResourceRef<const Buffer> buffer;
+            At now, before;                             // `before`: as it was when command `record` came to it
+            std::size_t record = static_cast<std::size_t>(-1);
+            std::uint64_t by = 0;                       // what that command does to it
+        };
+        std::unordered_map<const void*, BufferState> buffers;
 
         // Report a hazard that cannot be resolved by moving a barrier, rather than emitting one
         // in a place where it does nothing.
@@ -612,28 +629,43 @@ namespace kor
 
             for (const auto& use : record.uses) {
                 if (use.buffer.Alive()) {
-                    const Key key{ use.buffer.Get(), 0, 0 };
-                    if (repeats(key.resource, use.access, { 0, 1, 0, 1 }, i, record)) continue;
-                    settle(key.resource);
-                    remember(key.resource, use.access, { 0, 1, 0, 1 }, i, record);
-                    trackedBuffers.emplace(use.buffer.Get(), use.buffer);
-                    const auto current = state.find(key);
-                    const auto previous = current == state.end()
-                        ? use.buffer->TrackedAccess()
-                        : std::optional(current->second);
-
-                    // Never synchronised, a genuine transition, or a second write that has to
-                    // wait on the first — two writes hazard even at the same access.
-                    if (!record.transitions && (!previous || *previous != use.access || writes(use.access))) {
-                        const auto established = establishedAt.find(key);
-                        if (openPassAt && established != establishedAt.end() && established->second.at >= *openPassAt) {
-                            reportIntraPass(use.buffer.Name(), established->second, record);
-                        } else {
-                            batchFor(i).buffers.emplace_back(use.buffer, use.access, use.offset, use.size);
+                    const auto bit = std::uint64_t{ 1 } << static_cast<unsigned>(use.access);
+                    auto [found, first] = buffers.try_emplace(use.buffer.Get());
+                    BufferState& of = found->second;
+                    if (first) {
+                        of.buffer = use.buffer;
+                        of.now.access = use.buffer->TrackedAccess();
+                        if (of.now.access && !writes(*of.now.access)) of.now.seen = std::uint64_t{ 1 } << static_cast<unsigned>(*of.now.access);
+                    }
+                    if (of.record != i) {
+                        of.record = i;
+                        of.before = of.now;
+                        of.by = 0;
+                    }
+                    // Once for each way it is used, whatever number of bindings use it so.
+                    if (!(of.by & bit)) {
+                        of.by |= bit;
+                        const bool write = writes(use.access);
+                        const Established here{ i, record.command, record.where };
+                        // A read that no barrier since the last write was for, or a write, which waits for all before it.
+                        if (!record.transitions && (write || !(of.before.seen & bit))) {
+                            // In a pass the barrier goes in front of it: too soon for what the pass did itself.
+                            const auto& waits = write ? of.before.used : of.before.written;
+                            if (openPassAt && waits && waits->at >= *openPassAt) reportIntraPass(use.buffer.Name(), *waits, record);
+                            // All of it, whatever part this command names: what is remembered is of the whole
+                            // buffer, and the next command may read another part the same way.
+                            else batchFor(i).buffers.emplace_back(use.buffer, use.access);
+                        }
+                        of.now.used = here;
+                        if (write) {
+                            of.now.access = use.access;
+                            of.now.seen = 0;
+                            of.now.written = here;
+                        } else if (!of.now.written || of.now.written->at != i) {     // not over what this command writes
+                            of.now.access = use.access;
+                            of.now.seen |= bit;
                         }
                     }
-                    state[key] = use.access;
-                    establishedAt.insert_or_assign(key, Established{ i, record.command, record.where });
 
                     if (use.buffer->UsageFlags() & Buffer::Usage::eShaderDeviceAddress) {
                         if (record.transitions) {
@@ -744,7 +776,7 @@ namespace kor
                 _assumed.push_back({ .image = image, .ahead = order.resolvedBy });
                 order.resolvedBy = _resolution;
             }
-            for (const auto& buffer : trackedBuffers | std::views::values) {
+            for (const auto& buffer : buffers | std::views::values | std::views::transform(&BufferState::buffer)) {
                 auto& order = buffer->SubmitOrdering();
                 _assumed.push_back({ .buffer = buffer, .ahead = order.resolvedBy });
                 order.resolvedBy = _resolution;
@@ -756,10 +788,9 @@ namespace kor
         for (const auto& [key, access] : state) {
             if (const auto image = trackedImages.find(key.resource); image != trackedImages.end()) {
                 image->second->SetTrackedAccess(access, key.mip, key.layer);
-            } else if (const auto buffer = trackedBuffers.find(key.resource); buffer != trackedBuffers.end()) {
-                buffer->second->SetTrackedAccess(access);
             }
         }
+        for (const auto& of : buffers | std::views::values) of.buffer->SetTrackedAccess(*of.now.access);
 
         if (pending.empty()) return;
 

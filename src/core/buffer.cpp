@@ -40,6 +40,10 @@ namespace kor
                      std::format("Uniform buffer size of {} bytes exceeds the maximum allowed size of 65536 bytes!", _size));
         }
 
+        // What no device can make, said here: handed on, it is an assertion in the allocator.
+        if (!_usage)
+            AddError(ErrorCode::eInvalidArgument, "A buffer needs at least one usage: what it will be used as (eStorage, eVertex, eTransferDst...)");
+
         // Logs all warnings/errors with call sites; returns the first error as a kor::Error.
         if (auto v = Validate(); !v) return std::unexpected(v.error());
 

@@ -23,6 +23,23 @@ namespace kor
         BeginAttempt();
         Adopt(image, "image view's image");
 
+        // What is not in the image, said here: handed on, the device reads past it.
+        if (image.Get()) {
+            if (mipLevelCount == 0 || baseMipLevel + static_cast<kor::u64>(mipLevelCount) > image->MipLevels())
+                AddError(ErrorCode::eInvalidArgument, std::format("A view is of at least one mip level of its image's {}, and this one is of {} from level {}.",
+                                                                  image->MipLevels(), mipLevelCount, baseMipLevel));
+            if (arrayLayerCount == 0 || baseArrayLayer + static_cast<kor::u64>(arrayLayerCount) > image->ArrayLayers())
+                AddError(ErrorCode::eInvalidArgument, std::format("A view is of at least one layer of its image's {}, and this one is of {} from layer {}.",
+                                                                  image->ArrayLayers(), arrayLayerCount, baseArrayLayer));
+            // A row is seen as rows, a picture as pictures and a volume as a volume. (A slice of a volume as a picture is the image's to allow.)
+            const auto of = image->ImageType();
+            const bool row = type == Type::e1D || type == Type::e1DArray, volume = type == Type::e3D;
+            if (row != (of == Image::Type::e1D) || (volume && of != Image::Type::e3D))
+                AddError(ErrorCode::eInvalidArgument, std::format("An image that is {} is not seen as {}.",
+                                                                  of == Image::Type::e1D ? "a row (e1D)" : of == Image::Type::e2D ? "a picture (e2D)" : "a volume (e3D)",
+                                                                  row ? "rows" : volume ? "a volume" : "pictures"));
+        }
+
         if (auto v = Validate(); !v) return std::unexpected(v.error());
 
         const auto api = Context::ActiveAPI();

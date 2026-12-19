@@ -13,7 +13,9 @@
 
 #include "buffer.h"
 #include "commandBuffer.h"
+#include "computePipeline.h"
 #include "context.h"
+#include "descriptorSet.h"
 #include "deviceFeatures.h"
 #include "framebuffer.h"
 #include "graphicsPipeline.h"
@@ -91,7 +93,12 @@ struct Target {
             draw(cb);
             cb.EndRendering();
         }, CommandBuffer::Usage::eGraphics).Wait();
+        return Shown();
+    }
 
+    /** Whether each corner of what was drawn last is green. */
+    std::pair<bool, bool> Shown()
+    {
         auto readback = Buffer::RawBuilder{}
                             .SetRawSize(static_cast<kor::i64>(kW) * kH * sizeof(Pixel))
                             .SetUsage(Buffer::Usage::eTransferDst)
@@ -122,7 +129,7 @@ kor::Resource<Buffer> Count(const std::uint32_t count)
 void ExpectNoValidationErrors(const std::uint64_t since)
 {
     for (const auto& record : kor::log::HistorySince(since))
-        EXPECT_EQ(record.message.find("VUID"), std::string::npos) << record.message;
+        EXPECT_TRUE(record.message.find("VUID") == std::string::npos && record.message.find("eMissingBarrier") == std::string::npos) << record.message;
 }
 
 TEST_F(GpuTest, IndirectCommandsPackedWithStrideZeroAllDraw) {
@@ -200,6 +207,68 @@ TEST_F(GpuTest, AnIndirectStrideThatCannotStepIsRefused) {
         ASSERT_FALSE(misaligned.empty());
         EXPECT_EQ(misaligned.front().code, kor::ErrorCode::eInvalidArgument);
     }
+}
+
+// One dispatch takes its arguments from a buffer it writes another's into: of its two uses, the write is what the next
+// dispatch waits for. Remembered as the read, the next took its arguments before they were there.
+TEST_F(GpuTest, ArgumentsWrittenByTheDispatchTheyStartAreWaitedFor) {
+    kor::Shader::AddSearchPath(KORAL_TEST_SHADERS_DIR);
+    auto fill = kor::ComputePipeline::Builder{}.SetComputeShader(kor::Shader::Builder{}.SetEntryPoint("chain", "fill").GetOrBuild()).Build();
+    auto follow = kor::ComputePipeline::Builder{}.SetComputeShader(kor::Shader::Builder{}.SetEntryPoint("chain", "follow").GetOrBuild()).Build();
+    ASSERT_TRUE(fill.Valid());
+    ASSERT_TRUE(follow.Valid());
+    const auto since = kor::log::LastSequence();
+    auto args = Buffer::Builder<std::uint32_t>{}.SetData(std::vector<std::uint32_t>{ 1, 1, 1, 0, 0, 1, 1, 0 })
+        .SetUsage(Buffer::Usage::eStorage | Buffer::Usage::eIndirect).SetType(Buffer::Type::eDeviceLocal).Build();
+    auto ran = Buffer::Builder<std::uint32_t>{}.SetData(std::vector<std::uint32_t>{ 0, 0 })
+        .SetUsage(Buffer::Usage::eStorage | Buffer::Usage::eTransferSrc).SetType(Buffer::Type::eDeviceLocal).Build();
+    auto fillSet = kor::DescriptorSet::Builder(fill, 0).Write("args", args).Write("ran", ran).Build();
+    auto followSet = kor::DescriptorSet::Builder(follow, 0).Write("ran", ran).Build();
+
+    CommandBuffer::SingleTimeCommand([&](CommandBuffer& cb) {
+        cb.BindComputePipeline(fill);
+        cb.BindDescriptorSet(0, fillSet);
+        cb.DispatchIndirect(args, 0);
+        cb.BindComputePipeline(follow);
+        cb.BindDescriptorSet(0, followSet);
+        cb.DispatchIndirect(args, 16);
+    }, CommandBuffer::Usage::eGraphics).Wait();
+
+    const auto groups = ran->Read<std::uint32_t>();
+    EXPECT_EQ(groups[0], 1u);
+    EXPECT_EQ(groups[1], 3u) << "the second dispatch read its arguments before the first had written them";
+    ExpectNoValidationErrors(since);
+}
+
+// A draw may read the buffer it takes its arguments from, and any number of them in one pass: reading is no hazard to
+// reading, and what wrote the buffer before the pass is waited for by both.
+TEST_F(GpuTest, ADrawMayReadTheBufferItsArgumentsAreIn) {
+    kor::Shader::AddSearchPath(KORAL_TEST_SHADERS_DIR);
+    Target target;
+    const auto since = kor::log::LastSequence();
+    auto pipeline = kor::GraphicsPipeline::Builder{}
+        .SetVertexShader(kor::Shader::Builder{}.SetEntryPoint("chain", "corner").GetOrBuild())
+        .SetFragmentShader(kor::Shader::Builder{}.SetEntryPoint("chain", "counted").GetOrBuild())
+        .SetFramebuffer(target.framebuffer).Build();
+    ASSERT_TRUE(pipeline.Valid());
+    auto args = Buffer::Builder<std::uint32_t>{}.SetData(std::vector<std::uint32_t>{ 0, 1, 0, 0 })
+        .SetUsage(Buffer::Usage::eStorage | Buffer::Usage::eIndirect | Buffer::Usage::eTransferDst).SetType(Buffer::Type::eDeviceLocal).Build();
+    auto source = Buffer::Builder<std::uint32_t>{}.SetData(std::vector<std::uint32_t>{ 3, 1, 0, 0 }).SetUsage(Buffer::Usage::eTransferSrc).Build();
+    auto set = kor::DescriptorSet::Builder(pipeline, 0).Write("drawn", args).Build();
+
+    CommandBuffer::SingleTimeCommand([&](CommandBuffer& cb) {
+        cb.CopyBuffer(source, args);
+        cb.BeginRendering(target.framebuffer);
+        cb.BindGraphicsPipeline(pipeline);
+        cb.BindDescriptorSet(0, set);
+        cb.DrawIndirect(args, 0, 1);
+        cb.DrawIndirect(args, 0, 1);
+        cb.EndRendering();
+    }, CommandBuffer::Usage::eGraphics).Wait();
+    const auto [first, last] = target.Shown();
+    EXPECT_TRUE(first);
+    EXPECT_TRUE(last);
+    ExpectNoValidationErrors(since);
 }
 
 }
